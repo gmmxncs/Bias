@@ -39,10 +39,11 @@ canvas{width:100%;height:260px;display:block}
 .stat b{display:block;font:500 24px "IBM Plex Mono",monospace}
 .stat span{font-size:13px;color:var(--mut)}
 .log{margin-top:12px;max-height:260px;overflow:auto;font-size:13px}
-.log div{display:grid;grid-template-columns:62px 1fr 56px 24px;gap:8px;padding:5px 0;border-top:1px solid var(--line)}
+.log div{display:grid;grid-template-columns:54px 1fr 84px 38px;gap:8px;padding:5px 0;border-top:1px solid var(--line)}
 .note{font-size:13px;color:var(--mut);margin:12px 0 0}
 .err{color:var(--dn);font-size:14px;margin-top:10px}
 .mline{margin-top:10px;font-size:14px}
+.legend span{white-space:nowrap}
 button{background:transparent;color:var(--mut);border:1px solid var(--line);border-radius:6px;padding:4px 10px;font:inherit;font-size:13px;cursor:pointer}
 button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 </style>
@@ -80,7 +81,7 @@ button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
     <section class="card">
       <h2>Last 72 candles</h2>
       <canvas id="chart"></canvas>
-      <div class="legend mono mut" style="margin-top:6px"><span style="color:#f0b429">EMA 7</span><span style="color:#e86bb5">EMA 25</span><span style="color:#8d7be0">Bollinger 44, 2</span><span>dashed: last close</span></div>
+      <div class="legend mono mut" style="margin-top:8px;flex-wrap:wrap;justify-content:flex-start;gap:4px 14px"><span style="color:#7dd3fc">EMA 3</span><span style="color:#f0b429">EMA 7</span><span style="color:#e86bb5">EMA 25</span><span style="color:#8d7be0">Bollinger 44, 2</span><span>Dashed line: last close</span></div>
     </section>
 
     <section class="card">
@@ -109,12 +110,12 @@ const $=id=>document.getElementById(id);
 const fmt=(x,d=1)=>x.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 
-async function fetchK(limit){
+async function fetchK(limit,iv=IV){
   let lastErr;
   for(let i=0;i<HOSTS.length;i++){
     const h=(host+i)%HOSTS.length;
     try{
-      const r=await fetch(`${HOSTS[h][1]}?symbol=${SYMBOL}&interval=${IV}&limit=${limit}`);
+      const r=await fetch(`${HOSTS[h][1]}?symbol=${SYMBOL}&interval=${iv}&limit=${limit}`);
       if(!r.ok){lastErr=new Error('HTTP '+r.status);continue;}
       const j=await r.json(); host=h;
       return j.map(k=>({t:k[0],o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[5]}));
@@ -148,7 +149,7 @@ function calc(cs){
   const c=cs.map(x=>x.c),e7=ema(c,7),e25=ema(c,25),e99=ema(c,99);
   const e12=ema(c,12),e26=ema(c,26),d=e12.map((x,i)=>x-e26[i]),dea=ema(d,9),hist=d.map((x,i)=>x-dea[i]);
   let o=0;const obv=cs.map((x,i)=>{if(i){o+=x.c>cs[i-1].c?x.v:x.c<cs[i-1].c?-x.v:0}return o});
-  return{cs,c,e7,e25,e99,dif:d,dea,hist,rsi:rsi(c,6),bb:boll(c,44,2),sp:supertrend(cs,44,3),obv,obvE:ema(obv,20)};
+  return{cs,c,e3:ema(c,3),e7,e25,e99,dif:d,dea,hist,rsi:rsi(c,6),bb:boll(c,44,2),sp:supertrend(cs,44,3),obv,obvE:ema(obv,20)};
 }
 
 /* scoring: each vote is -1 (bearish) to +1 (bullish) */
@@ -200,7 +201,8 @@ function featRows(cs){
   const nm=(k,fn)=>{F[k]=Array.from({length:N},(_,i)=>fn(i))};
   const sma=(a,n)=>a.map((_,i)=>{if(i<n-1)return NaN;let s=0;for(let j=i-n+1;j<=i;j++)s+=a[j];return s/n});
   for(const n of [1,2,3,5,10,20])nm('ret'+n,i=>i>=n?Math.log(c[i]/c[i-n])*1e4:NaN);
-  const e7=ema(c,7),e25=ema(c,25),e99=ema(c,99);
+  const e3=ema(c,3),e7=ema(c,7),e25=ema(c,25),e99=ema(c,99);
+  nm('d_e3',i=>(c[i]/e3[i]-1)*1e4);nm('e3_e7',i=>(e3[i]/e7[i]-1)*1e4);
   nm('d_e7',i=>(c[i]/e7[i]-1)*1e4);nm('d_e25',i=>(c[i]/e25[i]-1)*1e4);nm('d_e99',i=>(c[i]/e99[i]-1)*1e4);
   nm('e7_e25',i=>(e7[i]/e25[i]-1)*1e4);nm('e25_e99',i=>(e25[i]/e99[i]-1)*1e4);
   F.rsi6=rsiM(c,6);F.rsi14=rsiM(c,14);
@@ -228,17 +230,55 @@ function featRows(cs){
 }
 function evalTree(t,x){while(t.v===undefined){const val=x[t.f];const left=(val==null||isNaN(val))?!!t.l:val<=t.t;t=left?t.a:t.b}return t.v}
 function predictModel(M,x){let s=0;for(const t of M.trees)s+=evalTree(t,x);return 1/(1+Math.exp(-s))}
-function modelPredict(closed){
-  const F=featRows(closed),i=closed.length-1;
-  const p=predictModel(MODEL,MODEL.features.map(n=>F[n][i]));
+const TFS=[['m1',1,'1m'],['m3',3,'3m'],['m15',15,'15m'],['m30',30,'30m'],['h1',60,'1h'],['h4',240,'4h'],['d1',1440,'1d']];
+/* features of the last CLOSED candle of each timeframe as of time T (same rule as train.py) */
+function mtfLast(TFD,T){
+  const X={};
+  for(const [k] of TFS){
+    const d=TFD&&TFD[k];if(!d)continue;
+    const cs=d.cs.filter(x=>x.t+d.mins*60000<=T);
+    if(cs.length<2)continue;
+    const c=cs.map(x=>x.c),n=c.length-1,e7=ema(c,7),e25=ema(c,25),e12=ema(c,12),e26=ema(c,26);
+    const dif=e12.map((x,i)=>x-e26[i]),dea=ema(dif,9),bb=boll(c,44,2),r=rsiM(c,14);
+    const up=bb.up[n],dn=bb.dn[n],mid=bb.mid[n];
+    X[k+'_ret1']=Math.log(c[n]/c[n-1])*1e4;
+    X[k+'_d_e25']=(c[n]/e25[n]-1)*1e4;
+    X[k+'_e7_e25']=(e7[n]/e25[n]-1)*1e4;
+    X[k+'_rsi14']=r[n];
+    X[k+'_macd_hist']=(dif[n]-dea[n])/c[n]*1e4;
+    X[k+'_pctb']=up==null?NaN:(c[n]-dn)/(up-dn);
+    X[k+'_bw']=up==null?NaN:(up-dn)/mid*1e4;
+  }
+  return X;
+}
+async function fetchTF(){
+  const out={};
+  await Promise.all(TFS.map(async([k,mins,iv])=>{out[k]={mins,cs:await fetchK(k==='d1'?400:500,iv)}}));
+  return out;
+}
+function modelPredict(closed,TFD){
+  const F=featRows(closed),i=closed.length-1,X=mtfLast(TFD,closed[i].t+300000);
+  const p=predictModel(MODEL,MODEL.features.map(n=>(n in X)?X[n]:F[n]?F[n][i]:NaN));
   return{p,dir:p>=0.5,win:p>=0.5?p:1-p};
+}
+async function updateModel(closed){
+  const key=closed[closed.length-1].t;
+  let TFD=null;
+  if(MODEL.features.some(n=>/^(m1|m3|m15|m30|h1|h4|d1)_/.test(n))){
+    try{TFD=await fetchTF()}catch(e){MSTATE='Could not load the other timeframes from Binance.';return}
+  }
+  if(!MODEL||candles.length<2||candles[candles.length-2].t!==key)return;
+  MSTATE='';MP=modelPredict(closed,TFD);render();
 }
 function selfTest(){
   const st=MODEL.selftest;if(!st)return[];
   const cs=st.candles.map(k=>({t:k[0],o:k[1],h:k[2],l:k[3],c:k[4],v:k[5]}));
-  const F=featRows(cs),i=cs.length-1,bad=[];
-  for(const n of MODEL.features){const a=F[n][i],b=st.features[n];if(!(Math.abs(a-b)<=1e-4*Math.max(1,Math.abs(b))))bad.push(n)}
-  const p=predictModel(MODEL,MODEL.features.map(n=>F[n][i]));
+  const TFD={};
+  for(const k in (st.tf||{}))TFD[k]={mins:st.tf[k].mins,cs:st.tf[k].candles.map(q=>({t:q[0],o:q[1],h:q[2],l:q[3],c:q[4],v:q[5]}))};
+  const F=featRows(cs),i=cs.length-1,X=mtfLast(TFD,cs[i].t+300000),bad=[];
+  const get=n=>(n in X)?X[n]:F[n]?F[n][i]:NaN;
+  for(const n of MODEL.features){const a=get(n),b=st.features[n];if(!(Math.abs(a-b)<=1e-4*Math.max(1,Math.abs(b))))bad.push(n)}
+  const p=predictModel(MODEL,MODEL.features.map(get));
   if(!(Math.abs(p-st.p)<=1e-4))bad.push('probability');
   return bad;
 }
@@ -279,7 +319,7 @@ function render(){
   const live=candles[candles.length-1],closed=candles.slice(0,-1);
   if(closed.length<WARM+2)return;
   const key=closed[closed.length-1].t+'|'+closed.length;
-  if(key!==cacheKey){cacheKey=key;IND=calc(closed);bt=backtest();MP=MODEL?modelPredict(closed):null;}
+  if(key!==cacheKey){cacheKey=key;IND=calc(closed);bt=backtest();MP=null;if(MODEL)updateModel(closed);}
   const I=IND,i=closed.length-1,S=scoreAt(I,i),ref=closed[i].c;
   resolveLog(live);
   if(!store.pending){store.pending={target:live.t,ref,dir:S.dir,p:S.dir?S.p:1-S.p,m:null};}
@@ -293,7 +333,7 @@ function render(){
   $('vsub').innerHTML='than the last close of <span class="mono">'+fmt(ref)+'</span>'+(win<0.52?'. Too close to call.':'.');
   $('mline').innerHTML=MP
     ?'Trained model: <b class="'+(MP.dir?'up':'dn')+'">'+(MP.dir?'Above ':'Below ')+fmt(MP.win*100,0)+'%</b>, '+(MP.dir===S.dir?'same call as the rules.':'opposite call to the rules.')
-    :'<span class="mut">'+(MSTATE||'Trained model not loaded. Put model.json next to this page or use Load model.json.')+'</span>';
+    :'<span class="mut">'+(MODEL?(MSTATE||'Trained model is loading the other timeframes.'):(MSTATE||'Trained model not loaded. Put model.json next to this page or use Load model.json.'))+'</span>';
   $('bu').style.width=pu*100+'%';$('bd').style.width=pd*100+'%';
   $('pu').textContent='Above '+fmt(pu*100,0)+'%';$('pd').textContent='Below '+fmt(pd*100,0)+'%';
 
@@ -334,7 +374,7 @@ function drawChart(I,live,ref){
   g.font='11px "IBM Plex Mono",monospace';g.fillStyle='#8b9bb0';g.strokeStyle='#263344';g.lineWidth=1;
   for(let k=0;k<5;k++){const p=lo+(hi-lo)*k/4,y=Y(p);g.beginPath();g.moveTo(0,y);g.lineTo(W-right,y);g.stroke();g.fillText(fmt(p,0),W-right+6,y+4)}
   const line=(arr,col)=>{g.beginPath();g.strokeStyle=col;g.lineWidth=1.4;let on=false;view.forEach((x,k)=>{const j=start+k,val=arr[j];if(val==null||j>=n){return}const px=k*cw+cw/2;if(!on){g.moveTo(px,Y(val));on=true}else g.lineTo(px,Y(val))});g.stroke()};
-  line(I.bb.up,'#8d7be0');line(I.bb.dn,'#8d7be0');line(I.e25,'#e86bb5');line(I.e7,'#f0b429');
+  line(I.bb.up,'#8d7be0');line(I.bb.dn,'#8d7be0');line(I.e25,'#e86bb5');line(I.e7,'#f0b429');line(I.e3,'#7dd3fc');
   view.forEach((x,k)=>{
     const px=k*cw+cw/2,up=x.c>=x.o,col=up?'#35b58a':'#e5604d';
     g.strokeStyle=col;g.fillStyle=col;g.lineWidth=1;
