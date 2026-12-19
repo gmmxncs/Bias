@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>BTC 5m bias</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#10161e;--panel:#17202b;--line:#263344;--tx:#e7edf3;--mut:#8b9bb0;--up:#35b58a;--dn:#e5604d;--acc:#f0b429}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 "IBM Plex Sans",system-ui,sans-serif}
+.wrap{max-width:1040px;margin:0 auto;padding:16px;padding-top:max(16px,env(safe-area-inset-top));padding-bottom:max(24px,env(safe-area-inset-bottom))}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+h1{font-size:15px;font-weight:600;margin:0}
+h2{font-size:14px;font-weight:600;margin:0 0 10px}
+.mut{color:var(--mut)}
+.mono{font-family:"IBM Plex Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.price{font-size:22px;font-weight:500}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--mut);margin-right:6px}
+.dot.ok{background:var(--up)}.dot.bad{background:var(--dn)}
+.grid{display:grid;gap:14px;margin-top:14px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:860px){.grid{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+.verdict{font-size:clamp(56px,16vw,92px);font-weight:600;line-height:1;letter-spacing:-.02em;margin:6px 0}
+.up{color:var(--up)}.dn{color:var(--dn)}
+.sub{color:var(--mut)}
+.split{display:flex;height:10px;border-radius:5px;overflow:hidden;margin:14px 0 6px;background:var(--line)}
+.split i{display:block;height:100%}
+.legend{display:flex;justify-content:space-between;font-size:13px}
+.row{display:grid;grid-template-columns:104px 1fr 84px;gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--line);font-size:14px}
+.row:first-of-type{border-top:0}
+.row .d{color:var(--mut);font-size:13px}
+.bar{position:relative;height:6px;background:var(--line);border-radius:3px}
+.bar i{position:absolute;top:0;height:100%;border-radius:3px}
+.bar:after{content:"";position:absolute;left:50%;top:-3px;width:1px;height:12px;background:var(--mut);opacity:.5}
+canvas{width:100%;height:260px;display:block}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.stat b{display:block;font:500 24px "IBM Plex Mono",monospace}
+.stat span{font-size:13px;color:var(--mut)}
+.log{margin-top:12px;max-height:260px;overflow:auto;font-size:13px}
+.log div{display:grid;grid-template-columns:62px 1fr 56px 24px;gap:8px;padding:5px 0;border-top:1px solid var(--line)}
+.note{font-size:13px;color:var(--mut);margin:12px 0 0}
+.err{color:var(--dn);font-size:14px;margin-top:10px}
+.mline{margin-top:10px;font-size:14px}
+button{background:transparent;color:var(--mut);border:1px solid var(--line);border-radius:6px;padding:4px 10px;font:inherit;font-size:13px;cursor:pointer}
+button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>BTCUSDT 5m next-candle bias</h1>
+      <div class="mut" style="font-size:13px"><span class="dot" id="dot"></span><span id="status">Connecting to Binance</span></div>
+    </div>
+    <div style="text-align:right">
+      <div class="price mono" id="price">--</div>
+      <div class="mut mono" style="font-size:13px">Candle closes in <span id="cd">--:--</span></div>
+    </div>
+  </header>
+  <div class="err" id="err" hidden></div>
+
+  <div class="grid">
+    <section class="card">
+      <div class="sub">Next 5m candle closes</div>
+      <div class="verdict" id="verdict">--</div>
+      <div class="sub" id="vsub"></div>
+      <div class="mline" id="mline"></div>
+      <div class="split"><i id="bu" style="background:var(--up)"></i><i id="bd" style="background:var(--dn)"></i></div>
+      <div class="legend mono"><span class="up" id="pu"></span><span class="dn" id="pd"></span></div>
+      <p class="note">Confidence is capped at 62%. The score is a fixed rule set, not a trained model, so the tracker on the right shows whether it has any real edge.</p>
+    </section>
+
+    <section class="card">
+      <h2>What the score is built from</h2>
+      <div id="rows"></div>
+    </section>
+
+    <section class="card">
+      <h2>Last 72 candles</h2>
+      <canvas id="chart"></canvas>
+      <div class="legend mono mut" style="margin-top:6px"><span style="color:#f0b429">EMA 7</span><span style="color:#e86bb5">EMA 25</span><span style="color:#8d7be0">Bollinger 44, 2</span><span>dashed: last close</span></div>
+    </section>
+
+    <section class="card">
+      <h2>Accuracy</h2>
+      <div class="stats" id="stats"></div>
+      <div class="log mono" id="log"></div>
+      <p class="note"><button id="reset">Clear live log</button> <button id="loadm">Load model.json</button><input type="file" id="mfile" accept=".json" hidden></p>
+    </section>
+  </div>
+  <p class="note">Analysis tool, not financial advice. A hit rate near 50% means no edge. Fees and slippage will turn a 53% edge into a loss.</p>
+</div>
+
+<script>
+const SYMBOL='BTCUSDT', IV='5m', MS=300000, WARM=150, STRONG=0.42, MAXP=0.12;
+const HOSTS=[
+  ['Perp','https://fapi.binance.com/fapi/v1/klines'],
+  ['Spot','https://api.binance.com/api/v3/klines'],
+  ['Spot','https://data-api.binance.vision/api/v3/klines']
+];
+let host=0, candles=[], cacheKey='', IND=null, bt=null;
+const store={log:[],pending:null};
+const KEY='btc5m-bias-v1';
+try{const s=JSON.parse(localStorage.getItem(KEY)||'null');if(s){store.log=s.log||[];store.pending=s.pending||null;}}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(store))}catch(e){}};
+const $=id=>document.getElementById(id);
+const fmt=(x,d=1)=>x.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+
+async function fetchK(limit){
+  let lastErr;
+  for(let i=0;i<HOSTS.length;i++){
+    const h=(host+i)%HOSTS.length;
+    try{
+      const r=await fetch(`${HOSTS[h][1]}?symbol=${SYMBOL}&interval=${IV}&limit=${limit}`);
+      if(!r.ok){lastErr=new Error('HTTP '+r.status);continue;}
+      const j=await r.json(); host=h;
+      return j.map(k=>({t:k[0],o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[5]}));
+    }catch(e){lastErr=e}
+  }
+  throw lastErr||new Error('fetch failed');
+}
+
+/* indicators (all causal: value at i only uses candles up to i) */
+function ema(a,n){const k=2/(n+1),o=[];let p=a[0];for(let i=0;i<a.length;i++){p=i?a[i]*k+p*(1-k):a[0];o.push(p)}return o}
+function rsi(c,n){const o=Array(c.length).fill(null);let g=0,l=0;for(let i=1;i<c.length;i++){const d=c[i]-c[i-1],u=Math.max(d,0),w=Math.max(-d,0);if(i<=n){g+=u/n;l+=w/n}else{g=(g*(n-1)+u)/n;l=(l*(n-1)+w)/n}if(i>=n)o[i]=l===0?100:100-100/(1+g/l)}return o}
+function boll(c,n,m){const mid=[],up=[],dn=[];for(let i=0;i<c.length;i++){if(i<n-1){mid.push(null);up.push(null);dn.push(null);continue}let s=0;for(let j=i-n+1;j<=i;j++)s+=c[j];const mu=s/n;let v=0;for(let j=i-n+1;j<=i;j++)v+=(c[j]-mu)**2;const sd=Math.sqrt(v/n);mid.push(mu);up.push(mu+m*sd);dn.push(mu-m*sd)}return{mid,up,dn}}
+function supertrend(cs,n,m){
+  const tr=cs.map((x,i)=>i?Math.max(x.h-x.l,Math.abs(x.h-cs[i-1].c),Math.abs(x.l-cs[i-1].c)):x.h-x.l);
+  const atr=[];let a=0;
+  for(let i=0;i<cs.length;i++){if(i<n){a+=tr[i];atr.push(i===n-1?a/n:null)}else atr.push((atr[i-1]*(n-1)+tr[i])/n)}
+  let fu=null,fl=null,dir=1;const st=[],dirs=[];
+  for(let i=0;i<cs.length;i++){
+    if(atr[i]==null){st.push(null);dirs.push(0);continue}
+    const hl=(cs[i].h+cs[i].l)/2,bu=hl+m*atr[i],bl=hl-m*atr[i];
+    if(fu===null){fu=bu;fl=bl;dir=cs[i].c>hl?1:-1}
+    else{
+      fu=(bu<fu||cs[i-1].c>fu)?bu:fu; fl=(bl>fl||cs[i-1].c<fl)?bl:fl;
+      if(dir===-1&&cs[i].c>fu)dir=1; else if(dir===1&&cs[i].c<fl)dir=-1;
+    }
+    st.push(dir===1?fl:fu);dirs.push(dir);
+  }
+  return{st,dirs};
+}
+function calc(cs){
+  const c=cs.map(x=>x.c),e7=ema(c,7),e25=ema(c,25),e99=ema(c,99);
+  const e12=ema(c,12),e26=ema(c,26),d=e12.map((x,i)=>x-e26[i]),dea=ema(d,9),hist=d.map((x,i)=>x-dea[i]);
+  let o=0;const obv=cs.map((x,i)=>{if(i){o+=x.c>cs[i-1].c?x.v:x.c<cs[i-1].c?-x.v:0}return o});
+  return{cs,c,e7,e25,e99,dif:d,dea,hist,rsi:rsi(c,6),bb:boll(c,44,2),sp:supertrend(cs,44,3),obv,obvE:ema(obv,20)};
+}
+
+/* scoring: each vote is -1 (bearish) to +1 (bullish) */
+function scoreAt(I,i){
+  const x=I.cs[i],c=x.c,rows=[];
+  let t,td;
+  if(c>I.e7[i]&&I.e7[i]>I.e25[i]&&I.e25[i]>I.e99[i]){t=1;td='7 > 25 > 99, price above'}
+  else if(c<I.e7[i]&&I.e7[i]<I.e25[i]&&I.e25[i]<I.e99[i]){t=-1;td='7 < 25 < 99, price below'}
+  else{t=c>I.e25[i]?0.4:-0.4;td='Mixed, price '+(c>I.e25[i]?'above':'below')+' EMA 25'}
+  rows.push({n:'EMA trend',w:1.2,v:t,d:td});
+  const h=I.hist[i],hp=I.hist[i-1],m=(h>0?0.5:-0.5)+(h>hp?0.5:-0.5);
+  rows.push({n:'MACD',w:1.0,v:m,d:'Histogram '+fmt(h)+(h>hp?', rising':', falling')});
+  const r=I.rsi[i],rp=I.rsi[i-1];
+  let rv=clamp((r-50)/30,-1,1)*0.7+(r>rp?0.3:-0.3);
+  if(r>88)rv=-0.5;else if(r<12)rv=0.5;
+  rows.push({n:'RSI(6)',w:0.8,v:clamp(rv,-1,1),d:fmt(r)+(r>rp?', rising':', falling')});
+  const up=I.bb.up[i],dn=I.bb.dn[i],mid=I.bb.mid[i],pb=(c-dn)/(up-dn);
+  const bv=pb>0.97?-0.6:pb<0.03?0.6:(c>mid?0.3:-0.3);
+  rows.push({n:'Bollinger',w:0.8,v:bv,d:'Position in band '+fmt(pb*100,0)+'%'});
+  const sd=I.sp.dirs[i];
+  rows.push({n:'Supertrend',w:0.6,v:sd,d:sd>0?'Green, price above':'Red, price below'});
+  const ov=I.obv[i]>I.obvE[i]?0.7:-0.7;
+  rows.push({n:'Volume (OBV)',w:0.5,v:ov,d:'OBV '+(ov>0?'above':'below')+' its 20 average'});
+  const rg=x.h-x.l||1,cl=((c-x.l)/rg)*2-1;
+  rows.push({n:'Last candle',w:0.5,v:clamp(cl,-1,1)*0.6,d:cl>0.3?'Closed near the high':cl<-0.3?'Closed near the low':'Closed mid-range'});
+  const W=rows.reduce((s,r)=>s+r.w,0),norm=rows.reduce((s,r)=>s+r.w*r.v,0)/W;
+  return{rows,norm,p:0.5+MAXP*norm,dir:norm>=0};
+}
+
+/* backtest: fixed rules, evaluated candle by candle on loaded history */
+function backtest(){
+  const I=calc(candles.slice(0,-1));
+  let n=0,h=0,sn=0,sh=0,upc=0;
+  for(let i=WARM;i<I.c.length-1;i++){
+    const a=I.c[i],b=I.c[i+1];if(a===b)continue;
+    const s=scoreAt(I,i),act=b>a;n++;upc+=act;
+    if(s.dir===act)h++;
+    if(Math.abs(s.norm)>=STRONG){sn++;if(s.dir===act)sh++}
+  }
+  return{n,h,sn,sh,upc};
+}
+
+/* trained model (exported by train.py) */
+let MODEL=null,MP=null,MSTATE='';
+function wild(a,n){const al=1/n,o=[];let p=null;for(let i=0;i<a.length;i++){if(a[i]==null||isNaN(a[i])){o.push(null);continue}p=p===null?a[i]:a[i]*al+p*(1-al);o.push(p)}return o}
+function rsiM(c,n){const u=[null],w=[null];for(let i=1;i<c.length;i++){const d=c[i]-c[i-1];u.push(Math.max(d,0));w.push(Math.max(-d,0))}const g=wild(u,n),l=wild(w,n);return c.map((_,i)=>g[i]==null?NaN:(l[i]===0?100:100-100/(1+g[i]/l[i])))}
+function featRows(cs){
+  const N=cs.length,c=cs.map(x=>x.c),o=cs.map(x=>x.o),h=cs.map(x=>x.h),l=cs.map(x=>x.l),v=cs.map(x=>x.v),F={};
+  const nm=(k,fn)=>{F[k]=Array.from({length:N},(_,i)=>fn(i))};
+  const sma=(a,n)=>a.map((_,i)=>{if(i<n-1)return NaN;let s=0;for(let j=i-n+1;j<=i;j++)s+=a[j];return s/n});
+  for(const n of [1,2,3,5,10,20])nm('ret'+n,i=>i>=n?Math.log(c[i]/c[i-n])*1e4:NaN);
+  const e7=ema(c,7),e25=ema(c,25),e99=ema(c,99);
+  nm('d_e7',i=>(c[i]/e7[i]-1)*1e4);nm('d_e25',i=>(c[i]/e25[i]-1)*1e4);nm('d_e99',i=>(c[i]/e99[i]-1)*1e4);
+  nm('e7_e25',i=>(e7[i]/e25[i]-1)*1e4);nm('e25_e99',i=>(e25[i]/e99[i]-1)*1e4);
+  F.rsi6=rsiM(c,6);F.rsi14=rsiM(c,14);
+  const e12=ema(c,12),e26=ema(c,26),dif=e12.map((x,i)=>x-e26[i]),dea=ema(dif,9);
+  nm('macd_dif',i=>dif[i]/c[i]*1e4);nm('macd_hist',i=>(dif[i]-dea[i])/c[i]*1e4);
+  const bb=boll(c,44,2);
+  nm('pctb',i=>bb.up[i]==null?NaN:(c[i]-bb.dn[i])/(bb.up[i]-bb.dn[i]));
+  nm('bw',i=>bb.up[i]==null?NaN:(bb.up[i]-bb.dn[i])/bb.mid[i]*1e4);
+  const sp=supertrend(cs,44,3);
+  nm('st_dir',i=>sp.dirs[i]);nm('st_dist',i=>sp.st[i]==null?NaN:(c[i]-sp.st[i])/c[i]*1e4);
+  let ob=0;const obv=cs.map((x,i)=>{if(i){ob+=x.c>cs[i-1].c?x.v:x.c<cs[i-1].c?-x.v:0}return ob});
+  const oe=ema(obv,20),vma=sma(v,20);
+  nm('obv_dev',i=>(obv[i]-oe[i])/vma[i]);
+  const rg=cs.map((x,i)=>h[i]-l[i]);
+  nm('body',i=>rg[i]>0?(c[i]-o[i])/rg[i]:0);
+  nm('cloc',i=>rg[i]>0?(c[i]-l[i])/rg[i]:0);
+  nm('upw',i=>rg[i]>0?(h[i]-Math.max(o[i],c[i]))/rg[i]:0);
+  nm('loww',i=>rg[i]>0?(Math.min(o[i],c[i])-l[i])/rg[i]:0);
+  nm('range_bp',i=>rg[i]/c[i]*1e4);
+  const tr=cs.map((x,i)=>i?Math.max(rg[i],Math.abs(h[i]-c[i-1]),Math.abs(l[i]-c[i-1])):rg[i]);
+  const atr=sma(tr,14);nm('atr14',i=>atr[i]/c[i]*1e4);
+  nm('vol_ratio',i=>v[i]/vma[i]);
+  nm('hour',i=>Math.floor(cs[i].t/3600000)%24);
+  return F;
+}
+function evalTree(t,x){while(t.v===undefined){const val=x[t.f];const left=(val==null||isNaN(val))?!!t.l:val<=t.t;t=left?t.a:t.b}return t.v}
+function predictModel(M,x){let s=0;for(const t of M.trees)s+=evalTree(t,x);return 1/(1+Math.exp(-s))}
+function modelPredict(closed){
+  const F=featRows(closed),i=closed.length-1;
+  const p=predictModel(MODEL,MODEL.features.map(n=>F[n][i]));
+  return{p,dir:p>=0.5,win:p>=0.5?p:1-p};
+}
+function selfTest(){
+  const st=MODEL.selftest;if(!st)return[];
+  const cs=st.candles.map(k=>({t:k[0],o:k[1],h:k[2],l:k[3],c:k[4],v:k[5]}));
+  const F=featRows(cs),i=cs.length-1,bad=[];
+  for(const n of MODEL.features){const a=F[n][i],b=st.features[n];if(!(Math.abs(a-b)<=1e-4*Math.max(1,Math.abs(b))))bad.push(n)}
+  const p=predictModel(MODEL,MODEL.features.map(n=>F[n][i]));
+  if(!(Math.abs(p-st.p)<=1e-4))bad.push('probability');
+  return bad;
+}
+async function loadModel(src){
+  try{
+    let j;
+    if(typeof src==='string'){const r=await fetch(src);if(!r.ok)throw new Error('HTTP '+r.status);j=await r.json()}
+    else j=JSON.parse(await src.text());
+    MODEL=j;const bad=selfTest();
+    if(bad.length){MODEL=null;MSTATE='Model rejected: its self-test differs on '+bad.join(', ')+'.'}
+    else MSTATE='';
+  }catch(e){MODEL=null;MSTATE=''}
+  cacheKey='';MP=null;
+  if(candles.length)render();
+}
+function modelStats(L){
+  const M=L.filter(x=>x.m),h=M.filter(x=>x.m.ok).length;
+  let s=`<div class="stat"><b>${pct(h,M.length)}</b><span>Trained model, live, ${M.length} candles ${ci(M.length)}</span></div>`;
+  if(MODEL&&MODEL.meta&&MODEL.meta.oos)s+=`<div class="stat"><b>${fmt(MODEL.meta.oos.acc*100,1)}%</b><span>Trained model, out-of-sample test, ${MODEL.meta.oos.n} candles ${ci(MODEL.meta.oos.n)}</span></div>`;
+  return s;
+}
+
+/* live log */
+function resolveLog(live){
+  const p=store.pending;if(!p)return;
+  if(p.target!==live.t){
+    const tc=candles.find(x=>x.t===p.target);
+    if(tc&&tc.t<live.t&&tc.c!==p.ref&&!store.log.some(l=>l.target===p.target)){
+      const act=tc.c>p.ref;
+      store.log.push({target:p.target,ref:p.ref,close:tc.c,dir:p.dir,p:p.p,ok:act===p.dir,m:p.m?{dir:p.m.dir,p:p.m.p,ok:act===p.m.dir}:null});
+      if(store.log.length>1000)store.log.shift();
+    }
+    store.pending=null;
+  }
+}
+
+function render(){
+  const live=candles[candles.length-1],closed=candles.slice(0,-1);
+  if(closed.length<WARM+2)return;
+  const key=closed[closed.length-1].t+'|'+closed.length;
+  if(key!==cacheKey){cacheKey=key;IND=calc(closed);bt=backtest();MP=MODEL?modelPredict(closed):null;}
+  const I=IND,i=closed.length-1,S=scoreAt(I,i),ref=closed[i].c;
+  resolveLog(live);
+  if(!store.pending){store.pending={target:live.t,ref,dir:S.dir,p:S.dir?S.p:1-S.p,m:null};}
+  if(!store.pending.m&&MP)store.pending.m={dir:MP.dir,p:MP.win};
+  save();
+
+  $('price').textContent=fmt(live.c);
+  $('price').className='price mono '+(live.c>=ref?'up':'dn');
+  const pu=S.p,pd=1-S.p,win=S.dir?pu:pd;
+  const v=$('verdict');v.textContent=S.dir?'Above':'Below';v.className='verdict '+(S.dir?'up':'dn');
+  $('vsub').innerHTML='than the last close of <span class="mono">'+fmt(ref)+'</span>'+(win<0.52?'. Too close to call.':'.');
+  $('mline').innerHTML=MP
+    ?'Trained model: <b class="'+(MP.dir?'up':'dn')+'">'+(MP.dir?'Above ':'Below ')+fmt(MP.win*100,0)+'%</b>, '+(MP.dir===S.dir?'same call as the rules.':'opposite call to the rules.')
+    :'<span class="mut">'+(MSTATE||'Trained model not loaded. Put model.json next to this page or use Load model.json.')+'</span>';
+  $('bu').style.width=pu*100+'%';$('bd').style.width=pd*100+'%';
+  $('pu').textContent='Above '+fmt(pu*100,0)+'%';$('pd').textContent='Below '+fmt(pd*100,0)+'%';
+
+  $('rows').innerHTML=S.rows.map(r=>{
+    const w=Math.abs(r.v)*50,st=r.v>=0?`left:50%;width:${w}%;background:var(--up)`:`left:${50-w}%;width:${w}%;background:var(--dn)`;
+    return `<div class="row"><span>${r.n}</span><span class="d">${r.d}</span><span class="bar"><i style="${st}"></i></span></div>`;
+  }).join('');
+
+  drawChart(I,live,ref);
+  drawStats();
+}
+
+function pct(h,n){return n?fmt(h/n*100,1)+'%':'--'}
+function ci(n){return n?'±'+fmt(98/Math.sqrt(n),1)+'%':''}
+function drawStats(){
+  const L=store.log,n=L.length,h=L.filter(x=>x.ok).length;
+  const ls=L.filter(x=>x.p>=0.55),lh=ls.filter(x=>x.ok).length;
+  $('stats').innerHTML=
+   `<div class="stat"><b>${pct(h,n)}</b><span>Live hit rate, ${n} candles ${ci(n)}</span></div>`+
+   `<div class="stat"><b>${pct(lh,ls.length)}</b><span>Live, 55%+ signals only, ${ls.length} candles</span></div>`+
+   `<div class="stat"><b>${bt?pct(bt.h,bt.n):'--'}</b><span>Backtest, ${bt?bt.n:0} candles ${bt?ci(bt.n):''}</span></div>`+
+   `<div class="stat"><b>${bt?pct(bt.sh,bt.sn):'--'}</b><span>Backtest, 55%+ signals only, ${bt?bt.sn:0} candles</span></div>`+modelStats(L);
+  const base=bt?` In the backtest window price closed up on ${pct(bt.upc,bt.n)} of candles.`:'';
+  $('log').innerHTML=L.slice(-15).reverse().map(x=>{
+    const d=new Date(x.target),tm=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+    return `<div><span>${tm}</span><span class="${x.dir?'up':'dn'}">${x.dir?'Above':'Below'} ${fmt(x.p*100,0)}%</span><span>${fmt(x.close)}</span><span class="${x.ok?'up':'dn'}">${x.ok?'hit':'miss'}</span></div>`;
+  }).join('')||'<span class="mut">Predictions are logged each candle and checked when it closes. Keep this tab open to build the record.'+base+'</span>';
+}
+
+function drawChart(I,live,ref){
+  const cv=$('chart'),dpr=window.devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;
+  cv.width=W*dpr;cv.height=H*dpr;const g=cv.getContext('2d');g.scale(dpr,dpr);g.clearRect(0,0,W,H);
+  const N=72,n=I.cs.length,all=I.cs.concat([live]),start=all.length-N,view=all.slice(start);
+  let hi=-1e9,lo=1e9;
+  view.forEach((x,k)=>{hi=Math.max(hi,x.h);lo=Math.min(lo,x.l);const j=start+k;if(I.bb.up[j]!=null){hi=Math.max(hi,I.bb.up[j]);lo=Math.min(lo,I.bb.dn[j])}});
+  const pad=(hi-lo)*0.05;hi+=pad;lo-=pad;
+  const right=56,cw=(W-right)/N,Y=p=>H-(p-lo)/(hi-lo)*H;
+  g.font='11px "IBM Plex Mono",monospace';g.fillStyle='#8b9bb0';g.strokeStyle='#263344';g.lineWidth=1;
+  for(let k=0;k<5;k++){const p=lo+(hi-lo)*k/4,y=Y(p);g.beginPath();g.moveTo(0,y);g.lineTo(W-right,y);g.stroke();g.fillText(fmt(p,0),W-right+6,y+4)}
+  const line=(arr,col)=>{g.beginPath();g.strokeStyle=col;g.lineWidth=1.4;let on=false;view.forEach((x,k)=>{const j=start+k,val=arr[j];if(val==null||j>=n){return}const px=k*cw+cw/2;if(!on){g.moveTo(px,Y(val));on=true}else g.lineTo(px,Y(val))});g.stroke()};
+  line(I.bb.up,'#8d7be0');line(I.bb.dn,'#8d7be0');line(I.e25,'#e86bb5');line(I.e7,'#f0b429');
+  view.forEach((x,k)=>{
+    const px=k*cw+cw/2,up=x.c>=x.o,col=up?'#35b58a':'#e5604d';
+    g.strokeStyle=col;g.fillStyle=col;g.lineWidth=1;
+    g.beginPath();g.moveTo(px,Y(x.h));g.lineTo(px,Y(x.l));g.stroke();
+    const top=Y(Math.max(x.o,x.c)),bh=Math.max(1,Math.abs(Y(x.o)-Y(x.c)));
+    g.fillRect(px-cw*0.32,top,cw*0.64,bh);
+  });
+  g.setLineDash([4,4]);g.strokeStyle='#8b9bb0';g.beginPath();g.moveTo(0,Y(ref));g.lineTo(W-right,Y(ref));g.stroke();g.setLineDash([]);
+}
+
+async function tick(){
+  try{
+    const fresh=await fetchK(candles.length?5:1500);
+    const m=new Map(candles.map(x=>[x.t,x]));fresh.forEach(x=>m.set(x.t,x));
+    candles=[...m.values()].sort((a,b)=>a.t-b.t).slice(-2000);
+    $('dot').className='dot ok';$('status').textContent='Live from Binance '+HOSTS[host][0]+' data';$('err').hidden=true;
+    render();
+  }catch(e){
+    $('dot').className='dot bad';$('status').textContent='Disconnected';
+    $('err').hidden=false;$('err').textContent='Cannot reach Binance. Open this file in your normal browser with internet access. If Binance is blocked on your network, a VPN may be needed.';
+  }
+}
+setInterval(()=>{
+  if(!candles.length)return;
+  const live=candles[candles.length-1],r=live.t+MS-Date.now();
+  if(r<=0){$('cd').textContent='00:00';return}
+  $('cd').textContent=String(Math.floor(r/60000)).padStart(2,'0')+':'+String(Math.floor(r%60000/1000)).padStart(2,'0');
+},500);
+$('reset').onclick=()=>{store.log=[];save();drawStats()};
+window.addEventListener('resize',()=>{if(IND)render()});
+$('loadm').onclick=()=>$('mfile').click();
+$('mfile').onchange=e=>{if(e.target.files[0])loadModel(e.target.files[0])};
+loadModel(new URLSearchParams(location.search).get('model')||'model.json');
+tick();setInterval(tick,4000);
+</script>
+</body>
+</html>
