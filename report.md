@@ -1,6 +1,6 @@
 # Training report
 
-Generated 2026-12-19T16:18:29+00:00 UTC. Data: 815040 one-minute candles of BTCUSDT futures (2025-06-01 to 2026-12-18), turned into 5m, 1m, 3m, 15m, 30m, 1h, 4h and 1d candles.
+Generated 2026-12-20T07:16:53+00:00 UTC. Data: 815040 one-minute candles of BTCUSDT futures (2025-06-01 to 2026-12-18), turned into 5m, 1m, 3m, 15m, 30m, 1h, 4h and 1d candles.
 
 ## Does adding other timeframes help?
 
